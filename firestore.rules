@@ -1,0 +1,133 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection users/{userId}/dailyLogs/{dateId} (ID: YYYY-MM-DD)
+//   fields:
+//     - date: string (required, immutable, must equal dateId, size == 10)
+//     - workoutCompleted: bool (required)
+//     - workoutMode: string (optional, 'standard' | 'upgrade')
+//     - workoutCompletedAt: string (optional, ISO timestamp, size <= 40)
+//     - meals: list (required, max 100 items)
+//     - alcohol: map (required, keys: drank: bool, drinks: map max 16 keys)
+//     - updatedAt: string (required, ISO timestamp, size <= 40)
+// - Collection users/{userId}/settings/profile (ID: 'profile')
+//   fields:
+//     - dailyCalorieGoal: number (required, 500..10000)
+//     - defaultWorkoutMode: string (required, 'standard' | 'upgrade')
+//     - voiceEnabled: bool (required)
+//     - soundEnabled: bool (required)
+//     - updatedAt: string (required, ISO timestamp, size <= 40)
+//
+// Access Matrix:
+// - users/{userId}/dailyLogs/{dateId} -> get/list/create/update/delete: owner only (request.auth.uid == userId), strict schema validation on create/update, date immutable on update
+// - users/{userId}/settings/profile -> get/create/update/delete: owner only (request.auth.uid == userId), strict schema validation on create/update
+// - All other paths -> denied by default
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDateId(value) {
+      return value is string
+        && value.size() == 10
+        && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isIsoTimestampString(value) {
+      return value is string && value.size() >= 10 && value.size() <= 40;
+    }
+
+    function isValidWorkoutMode(value) {
+      return value is string && (value == 'standard' || value == 'upgrade');
+    }
+
+    function isValidAlcohol(alcohol) {
+      return alcohol is map
+        && alcohol.keys().hasAll(['drank', 'drinks'])
+        && alcohol.keys().hasOnly(['drank', 'drinks'])
+        && alcohol.drank is bool
+        && alcohol.drinks is map
+        && alcohol.drinks.keys().size() <= 16;
+    }
+
+    function isValidDailyLog(data, dateId) {
+      return data is map
+        && data.keys().hasAll(['date', 'workoutCompleted', 'meals', 'alcohol', 'updatedAt'])
+        && data.keys().hasOnly([
+          'date',
+          'workoutCompleted',
+          'workoutMode',
+          'workoutCompletedAt',
+          'meals',
+          'alcohol',
+          'updatedAt'
+        ])
+        && isDateId(dateId)
+        && data.date == dateId
+        && data.workoutCompleted is bool
+        && (!('workoutMode' in data) || isValidWorkoutMode(data.workoutMode))
+        && (!('workoutCompletedAt' in data) || isIsoTimestampString(data.workoutCompletedAt))
+        && data.meals is list
+        && data.meals.size() <= 100
+        && isValidAlcohol(data.alcohol)
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidSettingsProfile(data) {
+      return data is map
+        && data.keys().hasAll([
+          'dailyCalorieGoal',
+          'defaultWorkoutMode',
+          'voiceEnabled',
+          'soundEnabled',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dailyCalorieGoal',
+          'defaultWorkoutMode',
+          'voiceEnabled',
+          'soundEnabled',
+          'updatedAt'
+        ])
+        && data.dailyCalorieGoal is number
+        && data.dailyCalorieGoal >= 500
+        && data.dailyCalorieGoal <= 10000
+        && isValidWorkoutMode(data.defaultWorkoutMode)
+        && data.voiceEnabled is bool
+        && data.soundEnabled is bool
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /dailyLogs/{dateId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDailyLog(request.resource.data, dateId);
+        allow update: if isOwner(userId)
+          && isValidDailyLog(request.resource.data, dateId)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['date']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && settingId == 'profile';
+        allow list: if false;
+        allow create, update: if isOwner(userId)
+          && settingId == 'profile'
+          && isValidSettingsProfile(request.resource.data);
+        allow delete: if isOwner(userId) && settingId == 'profile';
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
