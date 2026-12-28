@@ -1,4 +1,4 @@
-import { DEFAULT_GEMINI_MODEL } from './storage';
+import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from './storage';
 
 export interface AnalyzedMealItem {
   name: string;
@@ -6,23 +6,13 @@ export interface AnalyzedMealItem {
   comment: string;
 }
 
-export async function analyzeMealWithGemini(
-  inputText: string,
-  apiKey: string,
-  model: string = DEFAULT_GEMINI_MODEL,
-): Promise<AnalyzedMealItem[]> {
-  const trimmedInput = inputText.trim();
-  const trimmedKey = apiKey.trim();
-
-  if (!trimmedKey) {
-    throw new Error('Gemini API 키가 설정되어 있지 않습니다. 우측 상단 ⚙️ 설정에서 API 키를 입력해 주세요.');
-  }
-  if (!trimmedInput) {
-    throw new Error('분석할 음식 내용을 입력해 주세요.');
-  }
-
+async function requestGeminiAnalysis(
+  trimmedInput: string,
+  trimmedKey: string,
+  modelId: string,
+): Promise<Response> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model || DEFAULT_GEMINI_MODEL,
+    modelId,
   )}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
 
   const systemInstruction =
@@ -30,7 +20,7 @@ export async function analyzeMealWithGemini(
 
   const prompt = `다음 식사 내용을 항목별로 분석해 주세요:\n"${trimmedInput}"`;
 
-  const response = await fetch(endpoint, {
+  return fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -46,7 +36,6 @@ export async function analyzeMealWithGemini(
         },
       ],
       generationConfig: {
-        temperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'OBJECT',
@@ -69,6 +58,30 @@ export async function analyzeMealWithGemini(
       },
     }),
   });
+}
+
+export async function analyzeMealWithGemini(
+  inputText: string,
+  apiKey: string,
+  model: string = DEFAULT_GEMINI_MODEL,
+): Promise<AnalyzedMealItem[]> {
+  const trimmedInput = inputText.trim();
+  const trimmedKey = apiKey.trim();
+
+  if (!trimmedKey) {
+    throw new Error('Gemini API 키가 설정되어 있지 않습니다. 우측 상단 ⚙️ 설정에서 API 키를 입력해 주세요.');
+  }
+  if (!trimmedInput) {
+    throw new Error('분석할 음식 내용을 입력해 주세요.');
+  }
+
+  const targetModel = normalizeGeminiModel(model);
+  let response = await requestGeminiAnalysis(trimmedInput, trimmedKey, targetModel);
+
+  // If a custom or older model returns 404, automatically retry with DEFAULT_GEMINI_MODEL
+  if (response.status === 404 && targetModel !== DEFAULT_GEMINI_MODEL) {
+    response = await requestGeminiAnalysis(trimmedInput, trimmedKey, DEFAULT_GEMINI_MODEL);
+  }
 
   if (!response.ok) {
     let detail = '';

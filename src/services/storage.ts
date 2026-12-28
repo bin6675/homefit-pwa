@@ -7,7 +7,23 @@ const STORAGE_KEYS = {
   GEMINI_MODEL: 'homefit_gemini_model',
 } as const;
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+const DEPRECATED_GEMINI_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-3.5-flash',
+  'gemini-3.7-flash',
+]);
+
+export function normalizeGeminiModel(model?: string | null): string {
+  const trimmed = (model ?? '').trim();
+  if (!trimmed || DEPRECATED_GEMINI_MODELS.has(trimmed)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return trimmed;
+}
 
 export const DEFAULT_SETTINGS: UserSettings = {
   dailyCalorieGoal: 2000,
@@ -99,7 +115,12 @@ export function saveGeminiApiKey(apiKey: string): void {
 
 export function loadGeminiModel(): string {
   try {
-    return localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL) || DEFAULT_GEMINI_MODEL;
+    const stored = localStorage.getItem(STORAGE_KEYS.GEMINI_MODEL);
+    const normalized = normalizeGeminiModel(stored);
+    if (stored && stored !== normalized) {
+      localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, normalized);
+    }
+    return normalized;
   } catch {
     return DEFAULT_GEMINI_MODEL;
   }
@@ -107,8 +128,8 @@ export function loadGeminiModel(): string {
 
 export function saveGeminiModel(model: string): void {
   try {
-    const trimmed = model.trim() || DEFAULT_GEMINI_MODEL;
-    localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, trimmed);
+    const normalized = normalizeGeminiModel(model);
+    localStorage.setItem(STORAGE_KEYS.GEMINI_MODEL, normalized);
   } catch {
     // Ignore
   }

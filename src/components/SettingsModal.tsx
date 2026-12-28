@@ -40,9 +40,9 @@ interface SettingsModalProps {
 }
 
 const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (권장 · 빠름)' },
-  { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (초경량)' },
-  { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash (안정)' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (권장 · 초고속/저비용)' },
+  { id: 'gemini-3.6-flash', label: 'gemini-3.6-flash (균형형)' },
+  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash (고성능)' },
 ];
 
 export function SettingsModal({
