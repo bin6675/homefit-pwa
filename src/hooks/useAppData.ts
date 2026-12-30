@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type {
   DailyLog,
@@ -36,6 +36,32 @@ import {
 } from '../services/storage';
 import { getTodayKey } from '../utils/date';
 
+function mergeLogsSafely(
+  localLogs: Record<string, DailyLog>,
+  cloudLogs: Record<string, DailyLog>,
+): { merged: Record<string, DailyLog>; localOnlyOrNewer: Record<string, DailyLog> } {
+  const merged: Record<string, DailyLog> = { ...cloudLogs };
+  const localOnlyOrNewer: Record<string, DailyLog> = {};
+
+  for (const [dateKey, localLog] of Object.entries(localLogs)) {
+    const cloudLog = cloudLogs[dateKey];
+    if (!cloudLog) {
+      merged[dateKey] = localLog;
+      localOnlyOrNewer[dateKey] = localLog;
+      continue;
+    }
+
+    const localTime = Date.parse(localLog.updatedAt || '') || 0;
+    const cloudTime = Date.parse(cloudLog.updatedAt || '') || 0;
+    if (localTime > cloudTime) {
+      merged[dateKey] = localLog;
+      localOnlyOrNewer[dateKey] = localLog;
+    }
+  }
+
+  return { merged, localOnlyOrNewer };
+}
+
 export function useAppData() {
   const [user, setUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
@@ -47,11 +73,21 @@ export function useAppData() {
   const [geminiApiKey, setGeminiApiKeyState] = useState<string>(() => loadGeminiApiKey());
   const [geminiModel, setGeminiModelState] = useState<string>(() => loadGeminiModel());
 
+  const initialCloudMergeDoneRef = useRef<string | null>(null);
+
+  // Ask the browser for persistent storage so mobile browsers avoid evicting localStorage
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => {});
+    }
+  }, []);
+
   // Auth listener
   useEffect(() => {
     const unsubscribe = subscribeAuthState((nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
+        initialCloudMergeDoneRef.current = null;
         setSyncStatus('local');
         setSyncError(null);
         setDailyLogs(loadLocalLogs());
@@ -81,8 +117,27 @@ export function useAppData() {
       user.uid,
       (cloudLogs) => {
         logsReady = true;
-        setDailyLogs(cloudLogs);
-        saveLocalLogs(cloudLogs);
+
+        // On first snapshot for this signed-in session, safely merge any existing local logs
+        // so an empty cloud snapshot can NEVER wipe locally recorded days.
+        if (initialCloudMergeDoneRef.current !== user.uid) {
+          initialCloudMergeDoneRef.current = user.uid;
+          const localLogs = loadLocalLogs();
+          const { merged, localOnlyOrNewer } = mergeLogsSafely(localLogs, cloudLogs);
+          setDailyLogs(merged);
+          saveLocalLogs(merged);
+
+          if (Object.keys(localOnlyOrNewer).length > 0) {
+            void batchUploadLogsToCloud(user.uid, localOnlyOrNewer, loadLocalSettings()).catch((err) => {
+              setSyncStatus('error');
+              setSyncError(err instanceof Error ? err.message : '로컬 기록 병합 실패');
+            });
+          }
+        } else {
+          setDailyLogs(cloudLogs);
+          saveLocalLogs(cloudLogs);
+        }
+
         markSynced();
       },
       (err) => {
