@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Mic,
   MicOff,
   Pause,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { WorkoutMode } from '../types';
 import {
@@ -20,6 +22,7 @@ import {
   MODE_CONFIG,
   PHASE_THEMES,
   TOTAL_WORKOUT_SECONDS,
+  type CircuitExercise,
 } from '../data/workoutPlan';
 import {
   cancelSpeech,
@@ -33,46 +36,53 @@ import {
 import { isWakeLockSupported, ScreenWakeLockController } from '../utils/wakeLock';
 import { formatMmSs } from '../utils/date';
 
-interface TimerViewProps {
+interface WorkoutTimerModalProps {
+  bonusExercise: CircuitExercise;
   mode: WorkoutMode;
   voiceEnabled: boolean;
   soundEnabled: boolean;
-  todayWorkoutCompleted: boolean;
+  workoutCompleted: boolean;
   onChangeMode: (mode: WorkoutMode) => void;
   onToggleVoice: (enabled: boolean) => void;
   onToggleSound: (enabled: boolean) => void;
   onWorkoutComplete: (mode: WorkoutMode) => void;
+  onClose: () => void;
 }
 
-const RING_SIZE = 248;
-const STROKE_WIDTH = 12;
+const RING_SIZE = 216;
+const STROKE_WIDTH = 11;
 const RADIUS = (RING_SIZE - STROKE_WIDTH) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export function TimerView({
+export function WorkoutTimerModal({
+  bonusExercise,
   mode,
   voiceEnabled,
   soundEnabled,
-  todayWorkoutCompleted,
+  workoutCompleted,
   onChangeMode,
   onToggleVoice,
   onToggleSound,
   onWorkoutComplete,
-}: TimerViewProps) {
-  const segments = useMemo(() => buildWorkoutTimeline(mode), [mode]);
+  onClose,
+}: WorkoutTimerModalProps) {
+  const segments = useMemo(
+    () => buildWorkoutTimeline(mode, bonusExercise),
+    [mode, bonusExercise],
+  );
 
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [remainingMs, setRemainingMs] = useState<number>(() => segments[0].duration * 1000);
   const [isRunning, setIsRunning] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
 
   const wakeLockRef = useRef<ScreenWakeLockController | null>(null);
   const lastTickRef = useRef<number | null>(null);
   const lastBeepSecRef = useRef<number | null>(null);
   const hasStartedOnceRef = useRef(false);
 
-  // Refs to avoid stale closures inside interval tick
   const soundEnabledRef = useRef(soundEnabled);
   const voiceEnabledRef = useRef(voiceEnabled);
   const modeRef = useRef(mode);
@@ -104,9 +114,9 @@ export function TimerView({
   const totalRemainingSeconds = Math.max(0, TOTAL_WORKOUT_SECONDS - totalElapsedSeconds);
   const totalProgressPercent = Math.min(100, (totalElapsedSeconds / TOTAL_WORKOUT_SECONDS) * 100);
 
-  const isPristine = !isRunning && !isFinished && segmentIndex === 0 && remainingMs === segments[0].duration * 1000;
+  const isPristine =
+    !isRunning && !isFinished && segmentIndex === 0 && remainingMs === segments[0].duration * 1000;
 
-  // Initialize WakeLock controller once
   useEffect(() => {
     const controller = new ScreenWakeLockController();
     wakeLockRef.current = controller;
@@ -125,7 +135,6 @@ export function TimerView({
     };
   }, []);
 
-  // Acquire / release WakeLock when running state changes
   useEffect(() => {
     const controller = wakeLockRef.current;
     if (!controller) return;
@@ -147,7 +156,6 @@ export function TimerView({
     }
   }, []);
 
-  // Main drift-free timer loop
   useEffect(() => {
     if (!isRunning) {
       lastTickRef.current = null;
@@ -159,14 +167,13 @@ export function TimerView({
     const intervalId = window.setInterval(() => {
       const now = performance.now();
       const prev = lastTickRef.current ?? now;
-      const delta = Math.min(now - prev, 1000); // cap large jump if device slept deeply
+      const delta = Math.min(now - prev, 1000);
       lastTickRef.current = now;
 
       setRemainingMs((prevMs) => {
         const nextMs = prevMs - delta;
         const nextSec = Math.ceil(nextMs / 1000);
 
-        // 3, 2, 1 countdown beep
         if (nextSec >= 1 && nextSec <= 3 && lastBeepSecRef.current !== nextSec) {
           lastBeepSecRef.current = nextSec;
           if (soundEnabledRef.current) {
@@ -185,14 +192,13 @@ export function TimerView({
             announceSegment(nextIdx, true);
             return allSegments[nextIdx].duration * 1000;
           } else {
-            // Workout Completed!
             setIsRunning(false);
             setIsFinished(true);
             if (soundEnabledRef.current) {
               playWorkoutComplete();
             }
             if (voiceEnabledRef.current) {
-              speakKorean('15분 전신 홈트레이닝을 완주했습니다! 오늘 운동 기록이 자동 저장되었습니다.');
+              speakKorean('오늘의 3동작 홈트레이닝을 완주했습니다! 운동 완료가 자동 기록되었습니다.');
             }
             onWorkoutComplete(modeRef.current);
             return 0;
@@ -207,11 +213,11 @@ export function TimerView({
   }, [announceSegment, isRunning, onWorkoutComplete]);
 
   const handleSelectMode = (nextMode: WorkoutMode) => {
-    if (nextMode === mode) return;
-    if (isRunning) return;
-    const nextTimeline = buildWorkoutTimeline(nextMode);
+    if (nextMode === mode || isRunning) return;
+    const nextTimeline = buildWorkoutTimeline(nextMode, bonusExercise);
     onChangeMode(nextMode);
     setSegmentIndex(0);
+    segmentIndexRef.current = 0;
     setRemainingMs(nextTimeline[0].duration * 1000);
     setIsFinished(false);
     hasStartedOnceRef.current = false;
@@ -225,7 +231,6 @@ export function TimerView({
       return;
     }
 
-    // Unlock Web Audio inside user gesture for mobile Safari / Chrome
     unlockAudio();
 
     if (isFinished) {
@@ -275,20 +280,50 @@ export function TimerView({
     }
   };
 
-  const phaseLegend = [
-    { phase: 'warmup' as const, duration: '1분 30초' },
-    { phase: 'work' as const, duration: '서킷 운동' },
-    { phase: 'rest' as const, duration: '서킷 휴식' },
-    { phase: 'cooldown' as const, duration: '1분 30초' },
-  ];
+  const handleClose = () => {
+    setIsRunning(false);
+    cancelSpeech();
+    void wakeLockRef.current?.release();
+    onClose();
+  };
 
   return (
-    <div className="space-y-4">
-      {/* 모드 선택 + 오디오/음성 컨트롤 바 */}
-      <section className="surface-card rounded-3xl p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <div
+      id="workout-timer-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="workout-timer-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isRunning) handleClose();
+      }}
+    >
+      <div className="thin-scrollbar max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0E1525] p-5 shadow-2xl sm:rounded-3xl">
+        {/* 헤더 */}
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3">
+          <div className="min-w-0">
+            <h2 id="workout-timer-modal-title" className="text-base font-bold text-white">
+              오늘의 홈트 타이머
+            </h2>
+            <p className="mt-0.5 truncate text-xs text-slate-400">
+              팔굽혀펴기 · 스쿼트 · +1 {bonusExercise.title} (3세트 · 10분)
+            </p>
+          </div>
+          <button
+            id="close-timer-modal-btn"
+            type="button"
+            onClick={handleClose}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white"
+            aria-label="타이머 닫기"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 모드 & 오디오 컨트롤 */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
           <div
-            className="inline-flex rounded-2xl bg-[#0B101B] p-1 ring-1 ring-white/[0.07]"
+            className="inline-flex rounded-2xl bg-[#090D16] p-1 ring-1 ring-white/[0.07]"
             role="group"
             aria-label="운동 모드 선택"
           >
@@ -303,9 +338,7 @@ export function TimerView({
                   disabled={isRunning}
                   onClick={() => handleSelectMode(m)}
                   className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-rose-500 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
+                    active ? 'bg-rose-500 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
                   } ${isRunning ? 'cursor-not-allowed opacity-60' : 'active:scale-95'}`}
                 >
                   {cfg.label} <span className="opacity-85">{cfg.shortLabel}</span>
@@ -319,12 +352,12 @@ export function TimerView({
               id="toggle-voice-btn"
               type="button"
               onClick={() => onToggleVoice(!voiceEnabled)}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition active:scale-95 ${
+              className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition active:scale-95 ${
                 voiceEnabled
                   ? 'bg-white/[0.08] text-slate-100 ring-1 ring-white/15'
                   : 'bg-white/[0.03] text-slate-500 ring-1 ring-white/[0.06]'
               }`}
-              title={isSpeechSupported() ? '한국어 음성 안내 ON/OFF' : '이 브라우저는 음성 안내를 지원하지 않습니다'}
+              title={isSpeechSupported() ? '한국어 음성 안내' : '음성 안내 미지원'}
             >
               {voiceEnabled ? <Mic className="h-3.5 w-3.5 text-cyan-400" /> : <MicOff className="h-3.5 w-3.5" />}
               <span>음성</span>
@@ -337,12 +370,12 @@ export function TimerView({
                 unlockAudio();
                 onToggleSound(!soundEnabled);
               }}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition active:scale-95 ${
+              className={`flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium transition active:scale-95 ${
                 soundEnabled
                   ? 'bg-white/[0.08] text-slate-100 ring-1 ring-white/15'
                   : 'bg-white/[0.03] text-slate-500 ring-1 ring-white/[0.06]'
               }`}
-              title="카운트다운 비프음 및 전환음 ON/OFF"
+              title="카운트다운 비프음 및 전환음"
             >
               {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-amber-400" /> : <VolumeX className="h-3.5 w-3.5" />}
               <span>효과음</span>
@@ -350,17 +383,17 @@ export function TimerView({
           </div>
         </div>
 
-        {/* 전체 15분 진행률 바 */}
+        {/* 전체 진행률 바 */}
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
             <span>
-              전체 진행 {formatMmSs(totalElapsedSeconds)} / {formatMmSs(TOTAL_WORKOUT_SECONDS)}
+              진행 {formatMmSs(totalElapsedSeconds)} / {formatMmSs(TOTAL_WORKOUT_SECONDS)}
             </span>
             <span className="flex items-center gap-1.5">
               {wakeLockActive && (
                 <span className="inline-flex items-center gap-1 text-emerald-400">
                   <Smartphone className="h-3 w-3" />
-                  화면 켜짐 유지
+                  화면유지
                 </span>
               )}
               {!wakeLockActive && isRunning && !isWakeLockSupported() && (
@@ -378,106 +411,104 @@ export function TimerView({
             />
           </div>
         </div>
-      </section>
 
-      {/* 완주 축하 배너 */}
-      {isFinished && (
-        <section
-          id="workout-finished-banner"
-          className="rounded-3xl border border-emerald-500/30 bg-emerald-500/12 p-4 text-center"
-        >
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-300">
-            <Sparkles className="h-6 w-6" />
-          </div>
-          <h2 className="mt-2 text-lg font-bold text-emerald-200">15분 전신 홈트 완주!</h2>
-          <p className="mt-1 text-xs text-emerald-300/80">
-            오늘 날짜의 운동 완료 기록이 자동으로 저장되었습니다.
-          </p>
-        </section>
-      )}
-
-      {/* 메인 원형 프로그레스 링 & 현재 동작 카드 */}
-      <section className="surface-card relative overflow-hidden rounded-3xl px-5 pt-5 pb-6">
-        <div className="flex items-center justify-between">
-          <span
-            id="timer-phase-badge"
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${theme.badgeClass}`}
+        {/* 완주 배너 */}
+        {isFinished && (
+          <div
+            id="workout-finished-banner"
+            className="mt-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/12 p-3.5 text-center"
           >
-            {theme.label}
-          </span>
-          <span className="text-xs font-medium text-slate-400 tabular-nums">
-            구간 {segmentIndex + 1} / {segments.length}
-          </span>
-        </div>
-
-        {/* SVG 원형 프로그레스 링 */}
-        <div className="relative mx-auto my-4 flex items-center justify-center" style={{ width: RING_SIZE, height: RING_SIZE }}>
-          <svg
-            width={RING_SIZE}
-            height={RING_SIZE}
-            viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
-            className="-rotate-90"
-            aria-hidden="true"
-          >
-            <circle
-              cx={RING_SIZE / 2}
-              cy={RING_SIZE / 2}
-              r={RADIUS}
-              fill="none"
-              stroke={theme.trackHex}
-              strokeWidth={STROKE_WIDTH}
-            />
-            <circle
-              cx={RING_SIZE / 2}
-              cy={RING_SIZE / 2}
-              r={RADIUS}
-              fill="none"
-              stroke={theme.accentHex}
-              strokeWidth={STROKE_WIDTH}
-              strokeLinecap="round"
-              strokeDasharray={CIRCUMFERENCE}
-              strokeDashoffset={strokeDashoffset}
-              className="transition-[stroke-dashoffset,stroke] duration-150 ease-linear"
-            />
-          </svg>
-
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-            <span className="text-xs font-medium text-slate-400">{currentSegment.subtitle}</span>
-            <div
-              id="timer-countdown-value"
-              className="mt-1 text-6xl font-extrabold tracking-tight text-white tabular-nums"
-            >
-              {isFinished ? '00' : String(remainingSeconds).padStart(2, '0')}
+            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+              <Sparkles className="h-5 w-5" />
             </div>
-            <span className={`mt-1 text-xs font-semibold ${theme.textClass}`}>
-              {isFinished ? '완주 완료' : `${currentSegment.duration}초 구간`}
+            <p className="mt-1.5 text-sm font-bold text-emerald-200">오늘의 홈트 완주 완료!</p>
+            <p className="mt-0.5 text-xs text-emerald-300/80">
+              체크리스트와 기록에 자동 저장되었습니다.
+            </p>
+          </div>
+        )}
+
+        {/* 원형 타이머 & 현재 동작 */}
+        <div className="mt-4 flex flex-col items-center">
+          <div className="flex w-full items-center justify-between">
+            <span
+              id="timer-phase-badge"
+              className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${theme.badgeClass}`}
+            >
+              {theme.label}
+            </span>
+            <span className="text-xs font-medium text-slate-400 tabular-nums">
+              구간 {segmentIndex + 1} / {segments.length}
             </span>
           </div>
-        </div>
 
-        {/* 현재 동작 제목 및 자세 팁 */}
-        <div className="text-center">
-          <h2 id="timer-current-title" className="text-xl font-bold tracking-tight text-white">
+          <div
+            className="relative my-3 flex items-center justify-center"
+            style={{ width: RING_SIZE, height: RING_SIZE }}
+          >
+            <svg
+              width={RING_SIZE}
+              height={RING_SIZE}
+              viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+              className="-rotate-90"
+              aria-hidden="true"
+            >
+              <circle
+                cx={RING_SIZE / 2}
+                cy={RING_SIZE / 2}
+                r={RADIUS}
+                fill="none"
+                stroke={theme.trackHex}
+                strokeWidth={STROKE_WIDTH}
+              />
+              <circle
+                cx={RING_SIZE / 2}
+                cy={RING_SIZE / 2}
+                r={RADIUS}
+                fill="none"
+                stroke={theme.accentHex}
+                strokeWidth={STROKE_WIDTH}
+                strokeLinecap="round"
+                strokeDasharray={CIRCUMFERENCE}
+                strokeDashoffset={strokeDashoffset}
+                className="transition-[stroke-dashoffset,stroke] duration-150 ease-linear"
+              />
+            </svg>
+
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+              <span className="text-[11px] font-medium text-slate-400">{currentSegment.subtitle}</span>
+              <div
+                id="timer-countdown-value"
+                className="mt-0.5 text-5xl font-extrabold tracking-tight text-white tabular-nums"
+              >
+                {isFinished ? '00' : String(remainingSeconds).padStart(2, '0')}
+              </div>
+              <span className={`mt-1 text-xs font-semibold ${theme.textClass}`}>
+                {isFinished ? '완주 완료' : `${currentSegment.duration}초`}
+              </span>
+            </div>
+          </div>
+
+          <h3 id="timer-current-title" className="text-lg font-bold tracking-tight text-white">
             {currentSegment.title}
-          </h2>
-          <p className="mt-2 rounded-2xl bg-white/[0.04] px-3.5 py-2.5 text-left text-xs leading-relaxed text-slate-300 ring-1 ring-white/[0.06]">
-            <span className={`mr-1.5 font-bold ${theme.textClass}`}>자세 팁</span>
+          </h3>
+          <p className="mt-2 w-full rounded-2xl bg-white/[0.04] px-3.5 py-2.5 text-xs leading-relaxed text-slate-300 ring-1 ring-white/[0.06]">
+            <span className={`mr-1.5 font-bold ${theme.textClass}`}>팁</span>
             {currentSegment.tip}
           </p>
         </div>
 
-        {/* 컨트롤 버튼 */}
-        <div className="mt-5 flex items-center justify-center gap-3">
+        {/* 재생 컨트롤 */}
+        <div className="mt-4 flex items-center justify-center gap-2.5">
           <button
             id="timer-reset-btn"
             type="button"
             onClick={handleReset}
             disabled={isPristine}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
             aria-label="타이머 초기화"
-            title="처음으로 초기화"
           >
-            <RotateCcw className="h-5 w-5" />
+            <RotateCcw className="h-4 w-4" />
           </button>
 
           <button
@@ -485,29 +516,28 @@ export function TimerView({
             type="button"
             onClick={() => handleJumpToSegment(segmentIndex - 1)}
             disabled={segmentIndex === 0}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
             aria-label="이전 구간"
-            title="이전 구간"
           >
-            <SkipBack className="h-5 w-5" />
+            <SkipBack className="h-4 w-4" />
           </button>
 
           <button
             id="timer-play-pause-btn"
             type="button"
             onClick={handleTogglePlay}
-            className="flex h-14 min-w-[136px] items-center justify-center gap-2 rounded-2xl px-6 text-base font-bold text-white shadow-lg transition active:scale-95"
+            className="flex h-13 min-w-[132px] items-center justify-center gap-2 rounded-2xl px-6 text-sm font-bold text-white shadow-lg transition active:scale-95"
             style={{ backgroundColor: theme.accentHex }}
           >
             {isRunning ? (
               <>
-                <Pause className="h-5 w-5 fill-current" />
+                <Pause className="h-4 w-4 fill-current" />
                 <span>일시정지</span>
               </>
             ) : (
               <>
-                <Play className="h-5 w-5 fill-current" />
-                <span>{isFinished ? '다시 시작' : isPristine ? '운동 시작' : '이어하기'}</span>
+                <Play className="h-4 w-4 fill-current" />
+                <span>{isFinished ? '다시 시작' : isPristine ? '시작' : '이어하기'}</span>
               </>
             )}
           </button>
@@ -517,130 +547,93 @@ export function TimerView({
             type="button"
             onClick={() => handleJumpToSegment(segmentIndex + 1)}
             disabled={segmentIndex >= segments.length - 1}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-300 transition hover:bg-white/[0.09] hover:text-white active:scale-95 disabled:opacity-35"
             aria-label="다음 구간"
-            title="다음 구간"
           >
-            <SkipForward className="h-5 w-5" />
+            <SkipForward className="h-4 w-4" />
           </button>
         </div>
 
-        {/* 오늘 이미 완료 표시 */}
-        {todayWorkoutCompleted && !isFinished && (
-          <div className="mt-4 flex items-center justify-center gap-1.5 text-xs text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>오늘 운동 이미 완료됨 · 추가 세션 진행 가능</span>
-          </div>
-        )}
-      </section>
-
-      {/* 다음 동작 미리보기 카드 */}
-      <section className="surface-card rounded-2xl p-3.5">
-        <div className="flex items-center justify-between gap-3">
+        {/* 다음 동작 미리보기 + 즉시 완료 버튼 */}
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl bg-white/[0.03] px-3.5 py-2.5 ring-1 ring-white/[0.06]">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              다음 동작 미리보기
+            <p className="text-[10px] font-semibold text-slate-400">다음 동작</p>
+            <p className="truncate text-xs font-bold text-slate-100">
+              {nextSegment ? `${nextSegment.title} (${nextSegment.duration}초)` : '마지막 구간 · 완료 시 자동 저장'}
             </p>
-            {nextSegment ? (
-              <>
-                <p className="mt-0.5 truncate text-sm font-bold text-slate-100">
-                  {nextSegment.title}
-                </p>
-                <p className="truncate text-xs text-slate-400">
-                  {PHASE_THEMES[nextSegment.phase].label} · {nextSegment.duration}초 · {nextSegment.subtitle}
-                </p>
-              </>
-            ) : (
-              <p className="mt-0.5 text-sm font-semibold text-purple-300">
-                마지막 구간입니다 · 완료 시 자동 저장
-              </p>
-            )}
           </div>
-          {nextSegment && (
+          {!workoutCompleted && !isFinished && (
             <button
+              id="timer-mark-done-btn"
               type="button"
-              onClick={() => handleJumpToSegment(nextSegment.index)}
-              className="flex shrink-0 items-center gap-1 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.12] active:scale-95"
+              onClick={() => {
+                onWorkoutComplete(mode);
+                handleClose();
+              }}
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30 transition hover:bg-emerald-500/25 active:scale-95"
             >
-              <span>이동</span>
-              <ChevronRight className="h-3.5 w-3.5" />
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>완료 체크</span>
             </button>
           )}
         </div>
-      </section>
 
-      {/* 전체 타임라인 (클릭하여 구간 이동) */}
-      <section className="surface-card rounded-3xl p-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-100">전체 15분 타임라인</h3>
-          <span className="text-[11px] text-slate-400">구간 터치로 바로 이동</span>
-        </div>
+        {/* 접이식 전체 구간 목록 */}
+        <div className="mt-3">
+          <button
+            id="toggle-timeline-btn"
+            type="button"
+            onClick={() => setShowTimeline((v) => !v)}
+            className="flex w-full items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-white/[0.06]"
+          >
+            <span>전체 구간 목록 ({segments.length}구간)</span>
+            {showTimeline ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
 
-        {/* 색상 범례 */}
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {phaseLegend.map(({ phase, duration }) => (
-            <span
-              key={phase}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1 text-[11px] text-slate-300"
-            >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: PHASE_THEMES[phase].accentHex }}
-              />
-              {PHASE_THEMES[phase].label} ({duration})
-            </span>
-          ))}
-        </div>
-
-        <div className="thin-scrollbar mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1">
-          {segments.map((seg) => {
-            const segTheme = PHASE_THEMES[seg.phase];
-            const isCurrent = seg.index === segmentIndex && !isFinished;
-            const isDone = isFinished || seg.index < segmentIndex;
-
-            return (
-              <button
-                key={seg.id}
-                id={`timeline-item-${seg.index}`}
-                type="button"
-                onClick={() => handleJumpToSegment(seg.index)}
-                className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-left transition active:scale-[0.99] ${
-                  isCurrent
-                    ? 'bg-white/[0.11] ring-1 ring-white/25'
-                    : isDone
-                      ? 'bg-white/[0.02] opacity-60 hover:opacity-90'
-                      : 'bg-white/[0.03] hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: segTheme.accentHex }}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+          {showTimeline && (
+            <div className="thin-scrollbar mt-2 max-h-52 space-y-1 overflow-y-auto pr-1">
+              {segments.map((seg) => {
+                const segTheme = PHASE_THEMES[seg.phase];
+                const isCurrent = seg.index === segmentIndex && !isFinished;
+                const isDone = isFinished || seg.index < segmentIndex;
+                return (
+                  <button
+                    key={seg.id}
+                    id={`timeline-item-${seg.index}`}
+                    type="button"
+                    onClick={() => handleJumpToSegment(seg.index)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
+                      isCurrent
+                        ? 'bg-white/[0.11] ring-1 ring-white/25'
+                        : isDone
+                          ? 'bg-white/[0.02] opacity-55 hover:opacity-90'
+                          : 'bg-white/[0.03] hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: segTheme.accentHex }}
+                      />
                       <span className="truncate text-xs font-semibold text-slate-100">
                         {seg.title}
                       </span>
                       {seg.setNumber && seg.phase === 'work' && (
-                        <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                        <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] text-slate-300">
                           {seg.setNumber}세트
                         </span>
                       )}
                     </div>
-                    <p className="truncate text-[11px] text-slate-400">
-                      {formatMmSs(seg.startOffset)} · {seg.subtitle}
-                    </p>
-                  </div>
-                </div>
-                <span className={`shrink-0 text-xs font-bold tabular-nums ${segTheme.textClass}`}>
-                  {seg.duration}초
-                </span>
-              </button>
-            );
-          })}
+                    <span className={`shrink-0 text-xs font-bold tabular-nums ${segTheme.textClass}`}>
+                      {seg.duration}초
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </section>
+      </div>
     </div>
   );
 }

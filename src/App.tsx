@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TabId, WorkoutMode } from './types';
 import { useAppData } from './hooks/useAppData';
+import { getDailyBonusExercise } from './data/workoutPlan';
 import { getTodayKey } from './utils/date';
 import { TopSummaryBar } from './components/TopSummaryBar';
 import { BottomNav } from './components/BottomNav';
-import { TimerView } from './components/TimerView';
-import { CalendarView } from './components/CalendarView';
-import { DietTrackerView } from './components/DietTrackerView';
+import { TodayView } from './components/TodayView';
+import { SummaryView } from './components/SummaryView';
+import { WorkoutTimerModal } from './components/WorkoutTimerModal';
 import { SettingsModal } from './components/SettingsModal';
 
 export default function App() {
@@ -33,8 +34,10 @@ export default function App() {
     importBackupJson,
   } = useAppData();
 
-  const [activeTab, setActiveTab] = useState<TabId>('timer');
+  const [activeTab, setActiveTab] = useState<TabId>('today');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
+  const [bonusOffsets, setBonusOffsets] = useState<Record<string, number>>({});
+  const [timerModalOpen, setTimerModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -51,18 +54,29 @@ export default function App() {
   const todayKey = getTodayKey();
   const todayLog = dailyLogs[todayKey];
 
-  const handleWorkoutComplete = useCallback(
-    (mode: WorkoutMode) => {
-      const targetToday = getTodayKey();
-      markWorkoutCompleted(targetToday, true, mode);
-      notify('15분 홈트 완주! 오늘 운동 완료 기록이 저장되었습니다.');
-    },
-    [markWorkoutCompleted, notify],
+  const bonusExercise = useMemo(
+    () => getDailyBonusExercise(selectedDate, bonusOffsets[selectedDate] ?? 0),
+    [selectedDate, bonusOffsets],
   );
 
-  const handleOpenDietForDate = useCallback((dateKey: string) => {
+  const handleCycleBonusExercise = useCallback(() => {
+    setBonusOffsets((prev) => ({
+      ...prev,
+      [selectedDate]: (prev[selectedDate] ?? 0) + 1,
+    }));
+  }, [selectedDate]);
+
+  const handleWorkoutComplete = useCallback(
+    (mode: WorkoutMode) => {
+      markWorkoutCompleted(selectedDate, true, mode);
+      notify('오늘의 홈트 완료! 체크리스트에 기록되었습니다.');
+    },
+    [markWorkoutCompleted, notify, selectedDate],
+  );
+
+  const handleOpenDayDetail = useCallback((dateKey: string) => {
     setSelectedDate(dateKey);
-    setActiveTab('diet');
+    setActiveTab('today');
   }, []);
 
   return (
@@ -75,41 +89,21 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-lg px-4 pt-4 pb-28">
-        {activeTab === 'timer' && (
-          <TimerView
-            mode={settings.defaultWorkoutMode}
-            voiceEnabled={settings.voiceEnabled}
-            soundEnabled={settings.soundEnabled}
-            todayWorkoutCompleted={Boolean(todayLog?.workoutCompleted)}
-            onChangeMode={(defaultWorkoutMode) => updateSettings({ defaultWorkoutMode })}
-            onToggleVoice={(voiceEnabled) => updateSettings({ voiceEnabled })}
-            onToggleSound={(soundEnabled) => updateSettings({ soundEnabled })}
-            onWorkoutComplete={handleWorkoutComplete}
-          />
-        )}
-
-        {activeTab === 'calendar' && (
-          <CalendarView
-            dailyLogs={dailyLogs}
-            dailyCalorieGoal={settings.dailyCalorieGoal}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            onToggleWorkout={(dateKey, completed) => {
-              markWorkoutCompleted(dateKey, completed);
-              notify(completed ? `${dateKey} 운동 완료로 표시했습니다.` : `${dateKey} 운동 체크를 해제했습니다.`);
-            }}
-            onOpenDietForDate={handleOpenDietForDate}
-          />
-        )}
-
-        {activeTab === 'diet' && (
-          <DietTrackerView
+        {activeTab === 'today' && (
+          <TodayView
             selectedDate={selectedDate}
             dailyLog={dailyLogs[selectedDate]}
             dailyCalorieGoal={settings.dailyCalorieGoal}
+            bonusExercise={bonusExercise}
             geminiApiKey={geminiApiKey}
             geminiModel={geminiModel}
             onSelectDate={setSelectedDate}
+            onToggleWorkout={(dateKey, completed) => {
+              markWorkoutCompleted(dateKey, completed);
+              notify(completed ? '운동 완료로 체크했습니다!' : '운동 체크를 해제했습니다.');
+            }}
+            onOpenWorkoutTimer={() => setTimerModalOpen(true)}
+            onCycleBonusExercise={handleCycleBonusExercise}
             onUpdateCalorieGoal={(dailyCalorieGoal) => updateSettings({ dailyCalorieGoal })}
             onAddMeals={addMeals}
             onRemoveMeal={removeMeal}
@@ -119,9 +113,38 @@ export default function App() {
             onNotify={notify}
           />
         )}
+
+        {activeTab === 'summary' && (
+          <SummaryView
+            dailyLogs={dailyLogs}
+            dailyCalorieGoal={settings.dailyCalorieGoal}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            onToggleWorkout={(dateKey, completed) => {
+              markWorkoutCompleted(dateKey, completed);
+              notify(completed ? `${dateKey} 운동 완료로 표시했습니다.` : `${dateKey} 운동 체크를 해제했습니다.`);
+            }}
+            onOpenDayDetail={handleOpenDayDetail}
+          />
+        )}
       </main>
 
       <BottomNav activeTab={activeTab} onChangeTab={setActiveTab} />
+
+      {timerModalOpen && (
+        <WorkoutTimerModal
+          bonusExercise={bonusExercise}
+          mode={settings.defaultWorkoutMode}
+          voiceEnabled={settings.voiceEnabled}
+          soundEnabled={settings.soundEnabled}
+          workoutCompleted={Boolean(dailyLogs[selectedDate]?.workoutCompleted)}
+          onChangeMode={(defaultWorkoutMode) => updateSettings({ defaultWorkoutMode })}
+          onToggleVoice={(voiceEnabled) => updateSettings({ voiceEnabled })}
+          onToggleSound={(soundEnabled) => updateSettings({ soundEnabled })}
+          onWorkoutComplete={handleWorkoutComplete}
+          onClose={() => setTimerModalOpen(false)}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsModal

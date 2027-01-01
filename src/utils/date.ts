@@ -24,6 +24,10 @@ export function addDays(dateKey: string, delta: number): string {
   return formatDateKey(date);
 }
 
+export function getWeekdayLabel(dateKey: string): string {
+  return KOREAN_WEEKDAYS[parseDateKey(dateKey).getDay()];
+}
+
 export function formatKoreanShortDate(dateKey: string): string {
   const date = parseDateKey(dateKey);
   const month = date.getMonth() + 1;
@@ -43,6 +47,53 @@ export function formatKoreanFullDate(dateKey: string): string {
 
 export function formatMonthTitle(year: number, monthIndex: number): string {
   return `${year}년 ${monthIndex + 1}월`;
+}
+
+/**
+ * Returns the Monday dateKey of the week containing the given dateKey (Mon..Sun).
+ */
+export function getWeekStartKey(dateKey: string): string {
+  const date = parseDateKey(dateKey);
+  const day = date.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  date.setDate(date.getDate() + diffToMonday);
+  return formatDateKey(date);
+}
+
+export interface WeekDayCell {
+  dateKey: string;
+  dayNumber: number;
+  weekday: string;
+  isToday: boolean;
+}
+
+export function buildWeekDays(weekStartKey: string): WeekDayCell[] {
+  const todayKey = getTodayKey();
+  const cells: WeekDayCell[] = [];
+  for (let i = 0; i < 7; i++) {
+    const dateKey = addDays(weekStartKey, i);
+    const parsed = parseDateKey(dateKey);
+    cells.push({
+      dateKey,
+      dayNumber: parsed.getDate(),
+      weekday: KOREAN_WEEKDAYS[parsed.getDay()],
+      isToday: dateKey === todayKey,
+    });
+  }
+  return cells;
+}
+
+export function formatWeekRangeTitle(weekStartKey: string): string {
+  const start = parseDateKey(weekStartKey);
+  const end = parseDateKey(addDays(weekStartKey, 6));
+  const sm = start.getMonth() + 1;
+  const sd = start.getDate();
+  const em = end.getMonth() + 1;
+  const ed = end.getDate();
+  if (sm === em) {
+    return `${start.getFullYear()}년 ${sm}월 ${sd}일 ~ ${ed}일`;
+  }
+  return `${sm}월 ${sd}일 ~ ${em}월 ${ed}일`;
 }
 
 export interface CalendarCell {

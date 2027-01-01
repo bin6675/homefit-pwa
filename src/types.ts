@@ -1,4 +1,4 @@
-export type TabId = 'timer' | 'calendar' | 'diet';
+export type TabId = 'today' | 'summary';
 
 export type WorkoutMode = 'standard' | 'upgrade';
 
@@ -16,7 +16,7 @@ export interface WorkoutSegment {
   startOffset: number; // cumulative seconds from 0
   setNumber?: number; // 1..3 for main circuit
   totalSets?: number;
-  exerciseNumber?: number; // 1..4 for main circuit
+  exerciseNumber?: number; // 1..3 for main circuit
 }
 
 export type MealCategory = 'breakfast' | 'lunch' | 'dinner' | 'snack';

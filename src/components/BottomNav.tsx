@@ -1,4 +1,4 @@
-import { CalendarDays, Timer, UtensilsCrossed } from 'lucide-react';
+import { BarChart3, ClipboardCheck } from 'lucide-react';
 import type { TabId } from '../types';
 
 interface BottomNavProps {
@@ -6,10 +6,9 @@ interface BottomNavProps {
   onChangeTab: (tab: TabId) => void;
 }
 
-const TABS: Array<{ id: TabId; label: string; icon: typeof Timer }> = [
-  { id: 'timer', label: '15분 타이머', icon: Timer },
-  { id: 'calendar', label: '월간 캘린더', icon: CalendarDays },
-  { id: 'diet', label: '식단 & 음주', icon: UtensilsCrossed },
+const TABS: Array<{ id: TabId; label: string; icon: typeof ClipboardCheck }> = [
+  { id: 'today', label: '오늘', icon: ClipboardCheck },
+  { id: 'summary', label: '주간 · 월간', icon: BarChart3 },
 ];
 
 export function BottomNav({ activeTab, onChangeTab }: BottomNavProps) {
@@ -18,7 +17,7 @@ export function BottomNav({ activeTab, onChangeTab }: BottomNavProps) {
       aria-label="주요 메뉴"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] bg-[#0B101B]/95 backdrop-blur-xl safe-bottom"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-3 gap-1 px-3 pt-2 pb-1">
+      <div className="mx-auto grid max-w-lg grid-cols-2 gap-2 px-4 pt-2 pb-1">
         {TABS.map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id;
           return (
@@ -34,11 +33,7 @@ export function BottomNav({ activeTab, onChangeTab }: BottomNavProps) {
               }`}
               aria-current={isActive ? 'page' : undefined}
             >
-              <Icon
-                className={`h-5 w-5 transition ${
-                  isActive ? 'text-rose-400' : 'text-slate-400'
-                }`}
-              />
+              <Icon className={`h-5 w-5 transition ${isActive ? 'text-rose-400' : 'text-slate-400'}`} />
               <span className={`text-[11px] font-semibold tracking-tight ${isActive ? 'text-white' : ''}`}>
                 {label}
               </span>
